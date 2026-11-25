@@ -2,14 +2,28 @@
 
 `AVG` is a Python pipeline that compiles video clips into compact, zlib-compressed `.ascii` assets rendered with 24-bit TrueColor ANSI escape sequences for terminal playback. It pairs **FFmpeg** (for frame extraction, decoding, and optional edge sharpening) with **NumPy** and **Pillow** (for color adjustment, perceptual luminance mapping, and character density selection).
 
+Project Structure & Input Placement
+
+To run the build commands directly without specifying complex paths, place your source video files in the same directory as build.py:
+
+```
+build/
+├── .venv/
+├── build.py
+├── README.md
+└── your_video.mp4    <-- Place your source video here
+```
+
 ## Environment & Python Setup
 
 - **Python Version:** Use Python `3.10+` (`python --version` or `python3 --version`).
 - **Create & Activate Virtual Environment (`.venv`):**
+
   ```bash
   python3 -m venv .venv
   source .venv/bin/activate
   ```
+
 - **Install Dependencies:**
   ```bash
   pip install --upgrade pip
@@ -142,3 +156,7 @@ python build.py vibrant_scene.mp4 -o ../AVG_Player/vibrant_scene.ascii \
 - **Cluttered or noisy character textures on bright art:** Enable `--clean-ramp`, lower `--cols` slightly so each character has breathing room, and reduce `--saturation` and `--min-boost`.
 
 - **Crushed shadows or blown-out highlights:** Lower `--gamma` (e.g., `0.78–0.85`) to open dark scenes, or raise `--gamma` (e.g., `1.00–1.10`) to keep bright areas from clipping.
+
+```
+
+```
