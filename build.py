@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import sys
 
 from compiler import build_asset
 from config import BuildConfig, ORIENTATION_PRESETS, VISUAL_PRESETS
@@ -148,7 +149,11 @@ def main() -> None:
     """Main entry point for the ASCII asset compiler CLI."""
     args = parse_args()
     config = resolve_config(args)
-    build_asset(config)
+    try:
+        build_asset(config)
+    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
