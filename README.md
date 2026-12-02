@@ -1,64 +1,68 @@
-# AVG — ASCII Video Generator (`build.py`)
+# AVG — ASCII Video Generator (`AVG_Builder`)
 
-`AVG` is a Python pipeline that compiles video clips into compact, zlib-compressed `.ascii` assets rendered with 24-bit TrueColor ANSI escape sequences for terminal playback. It pairs **FFmpeg** (for frame extraction, decoding, and optional edge sharpening) with **NumPy** and **Pillow** (for color adjustment, perceptual luminance mapping, and character density selection).
+`AVG_Builder` is a modular Python pipeline that compiles video clips into compact, zlib-compressed `.ascii` assets rendered with 24-bit TrueColor ANSI escape sequences for terminal playback. It pairs **FFprobe** and **FFmpeg** (for dimension probing, clip trimming, frame rate adjustment, sharpening, and Lanczos scaling via raw RGB memory pipes) with **NumPy** (for vectorized saturation, gamma, color boost, perceptual luminance mapping, and character density selection).
 
-Project Structure & Input Placement
+## Project Structure & Input Placement
 
-To run the build commands directly without specifying complex paths, place your source video files in the same directory as build.py:
+To run build commands directly without complex paths, place source videos inside the project directory or pass any valid path to `video`:
 
 ```
-build/
+AVG_Builder/
 ├── .venv/
+├── ansi_renderer.py
 ├── build.py
+├── compiler.py
+├── config.py
+├── media_io.py
 ├── README.md
-└── your_video.mp4    <-- Place your source video here
+├── requirements.txt
+└── your_video.mp4    <-- Optional local source video
 ```
 
 ## Environment & Python Setup
 
-- **Python Version:** Requires Python `3.10+`; the development environment currently uses Python `3.15.2` (`python --version`, `python3 --version`, or `py --version` on Windows).
-- **Create a Virtual Environment (`.venv`):**
+* **Python Version:** Requires Python `3.10+` (`python --version` or `python3 --version`).
 
-  Linux / macOS:
-  ```sh
+* **Create a Virtual Environment (`.venv`):**
+
+  ```bash
   python3 -m venv .venv
   ```
 
-  Windows (PowerShell or Command Prompt):
-  ```powershell
-  py -m venv .venv
-  ```
+* **Activate the Virtual Environment:**
 
-- **Activate the Virtual Environment:**
-
-  Linux / macOS:
-  ```sh
+  ```bash
   source .venv/bin/activate
   ```
 
-  Windows (PowerShell):
-  ```powershell
-  .venv\Scripts\Activate.ps1
-  ```
+* **Install Python Dependencies:**
 
-  Windows (Command Prompt):
-  ```bat
-  .venv\Scripts\activate.bat
-  ```
-
-- **Install Python Dependencies:**
-  ```sh
+  ```bash
   python -m pip install --upgrade pip
   python -m pip install -r requirements.txt
   ```
-- **Install FFmpeg:** `build.py` uses the `ffmpeg` executable to extract video frames. Install FFmpeg with support for your source video's codecs and make sure `ffmpeg` is available on your `PATH`. See [FFmpeg Setup & Filtering](#ffmpeg-setup--filtering) for Fedora instructions.
-- **Editor Interpreter Selection:** If your editor or linter inspects `build.py`, select the Python interpreter inside `.venv` (`.venv/bin/python` on Linux/macOS or `.venv\Scripts\python.exe` on Windows) so type checkers and linters resolve `numpy` and `PIL` cleanly.
+
+  *(Note: `requirements.txt` only requires `numpy`; `Pillow` and temporary PNG disk files are no longer used.)*
+
+* **Install FFmpeg & FFprobe:** `AVG_Builder` requires both `ffmpeg` and `ffprobe` on your `PATH` with codec support for your input videos. See [FFmpeg Setup & Filtering](#ffmpeg-setup--filtering) for Fedora instructions.
+
+* **Editor Interpreter & Import Path:** Select `.venv/bin/python` as your editor interpreter, and run commands from the `AVG_Builder` root directory so flat module imports (`config`, `media_io`, `ansi_renderer`, `compiler`) resolve cleanly. If using VS Code/Pylance, adding `"."` to `python.analysis.extraPaths` also avoids editor import warnings.
 
 ## Architecture & Asset Format
 
-- **Compilation Pipeline (`build.py`):** Extracts frames to a temporary directory via `ffmpeg`, resizes each frame according to target column width and terminal cell aspect ratio, applies color and gamma adjustments, maps luminance to an ASCII character ramp, and writes a compressed payload.
+* **Modular Pipeline:**
 
-- **Compressed `.ascii` Payload:** A JSON object serialized without whitespace (`separators=(",", ":")`), encoded as UTF-8, and compressed with `zlib.compress(..., level=9)`:
+  * `config.py`: Holds `RenderPreset`, `OrientationPreset`, `BuildConfig`, character ramps (`DETAILED_RAMP`, `CLEAN_RAMP`), `VISUAL_PRESETS`, and `ORIENTATION_PRESETS`.
+
+  * `media_io.py`: Verifies `ffmpeg`/`ffprobe` availability, probes source dimensions via `ffprobe`, and streams scaled `rgb24` frames directly from `ffmpeg` `stdout` into `numpy` arrays without writing temporary image files to disk.
+
+  * `ansi_renderer.py`: Applies vectorized saturation, gamma correction, and minimum color boost in `numpy`, maps luminance to ASCII characters, and emits `\033[38;2;R;G;Bm` sequences only when RGB values change along a row (terminating each line with `\033[0m`).
+
+  * `compiler.py`: Resolves orientation and cell dimensions (`cols`, `rows`), orchestrates frame rendering, and serializes/compresses the `.ascii` payload.
+
+  * `build.py`: CLI entry point that parses flags, merges `--preset` and `--orientation` defaults with explicit CLI overrides, and invokes `build_asset`.
+
+* **Compressed `.ascii` Payload:** A JSON object serialized without whitespace (`separators=(",", ":")`), encoded as UTF-8, and compressed with `zlib.compress(..., level=9)`:
 
   ```json
   {
@@ -69,11 +73,9 @@ build/
   }
   ```
 
-- **TrueColor ANSI Output:** Emits `\033[38;2;R;G;Bm` foreground sequences only when RGB values change across adjacent columns, terminating each line with `\033[0m` to prevent color bleeding.
-
 ## FFmpeg Setup & Filtering
 
-`build.py` runs `ffmpeg` via `subprocess.run(..., check=False, capture_output=True, text=True)` and surfaces `stderr` when decoding or filtering fails (such as exit code `234` on unsupported codecs or malformed inputs).
+`media_io.py` checks for `ffmpeg` and `ffprobe` in `PATH`, inspects stream dimensions via `ffprobe`, and streams raw RGB frames from `ffmpeg` (`-hide_banner -loglevel error`), raising a `RuntimeError` with `stderr` output if `ffmpeg` or `ffprobe` exits with a non-zero status.
 
 ### Fedora Codec Support (RPM Fusion)
 
@@ -99,83 +101,95 @@ Minimal or restricted builds (such as Fedora's `ffmpeg-free`) may omit decoders 
    ffmpeg -decoders | grep -i hevc
    ```
 
-### Pre-Processing & Cropping
+### Clip Trimming & Filtering
 
-- **Frame Rate & Sharpening:** By default, `build.py` applies `fps={fps}` and `unsharp=5:5:1.0:5:5:0.0` (unless `--no-sharpen` is passed) to preserve facial features, outlines, and fine details before scaling down to character cells.
+* **Clip Trimming (`-ss` / `--start` and `-t` / `--duration`):** Pass `--start` (`-ss`) before `-i` for fast seeking and `--duration` (`-t`) to limit clip length using seconds (e.g., `12.5`, `6`) or timestamps (`00:01:14`).
 
-- **Manual Cropping:** If a vertical or widescreen clip has unwanted borders, subtitles, or excess background, crop it with `ffmpeg` before compiling:
+* **Frame Rate, Sharpening & Scaling:** By default, `stream_video_frames` applies `fps={fps}`, `unsharp=5:5:1.0:5:5:0.0` (unless `--no-sharpen` is passed), and `scale={cols}:{rows}:flags=lanczos` directly inside `ffmpeg`.
 
-  ```bash
-  # Example: center crop a 720x720 square from a 720x1278 vertical clip
-  ffmpeg -y -i input.mp4 -vf "crop=720:720:0:279" -c:v libx264 -crf 16 -an cropped.mp4
-  ```
+## Presets & Precedence
+
+* **Visual Presets (`--preset`):**
+
+  * `default`: `gamma=0.90`, `saturation=1.25`, `min_boost=0.15`, `sharpen=True`, `clean_ramp=False`
+
+  * `anime`: `gamma=0.88`, `saturation=1.35`, `min_boost=0.20`, `sharpen=True`, `clean_ramp=False`
+
+  * `movie`: `gamma=0.82`, `saturation=1.15`, `min_boost=0.18`, `sharpen=True`, `clean_ramp=False`
+
+  * `clean`: `gamma=0.92`, `saturation=1.20`, `min_boost=0.12`, `sharpen=True`, `clean_ramp=True`
+
+* **Orientation Framing (`--orientation`):**
+
+  * `auto` (default): Chooses `landscape` when `src_width >= src_height`, otherwise `portrait`.
+
+  * `landscape`: `cols=140`, `aspect=0.45`
+
+  * `portrait`: `cols=72`, `aspect=0.48`
+
+* **Override Precedence:** Explicit CLI flags (`--cols`, `--aspect`, `--gamma`, `--saturation`, `--min-boost`, `--no-sharpen`, `--clean-ramp`, `--detailed-ramp`) always take precedence over `--preset` and `--orientation` defaults.
 
 ## CLI Reference
 
-| Flag             | Type    | Default    | Description                                                                                     |
-| ---------------- | ------- | ---------- | ----------------------------------------------------------------------------------------------- |
-| `video`          | `str`   | _Required_ | Path to the input video file.                                                                   |
-| `-o`, `--output` | `str`   | _Required_ | Output path for the generated `.ascii` asset.                                                   |
-| `--cols`         | `int`   | `120`      | Output width in terminal character columns.                                                     |
-| `--fps`          | `int`   | `15`       | Target frames per second extracted by `ffmpeg`.                                                 |
-| `--aspect`       | `float` | `0.46`     | Vertical cell-aspect correction factor (`rows = int((h / w) * cols * aspect)`).                 |
-| `--gamma`        | `float` | `0.90`     | Gamma exponent (`< 1.0` lifts shadows/midtones; `> 1.0` darkens and tames highlights).          |
-| `--saturation`   | `float` | `1.25`     | Color saturation multiplier applied via `Pillow.ImageEnhance.Color`.                            |
-| `--min-boost`    | `float` | `0.15`     | Relative color boost applied to non-neutral pixels (`max_c > 0.05`) to prevent washed-out hues. |
-| `--no-sharpen`   | `flag`  | `False`    | Disables the `unsharp` filter in `ffmpeg`.                                                      |
-| `--clean-ramp`   | `flag`  | `False`    | Uses the compact 10-character ramp (` .:-=+*#%@`) instead of the 70-character detailed ramp.    |
+| Flag | Type | Default | Description |
+| ----- | ----- | ----- | ----- |
+| `video` | `str` | *Required* | Path to the input video file. |
+| `-o`, `--output` | `str` | *Required* | Output path for the generated `.ascii` asset. |
+| `--preset` | `str` | `default` | Base visual preset: `default`, `anime`, `movie`, or `clean`. |
+| `--orientation` | `str` | `auto` | Framing orientation: `auto`, `landscape`, or `portrait`. |
+| `-ss`, `--start` | `str` | `None` | Optional clip start offset for `ffmpeg` seeking (e.g., `'12.5'` or `'00:01:20'`). |
+| `-t`, `--duration` | `str` | `None` | Optional maximum clip duration to extract (e.g., `'6'` or `'00:00:08'`). |
+| `--cols` | `int` | `None` | Output width in character columns (overrides orientation preset). |
+| `--fps` | `int` | `15` | Target frames per second extracted by `ffmpeg`. |
+| `--aspect` | `float` | `None` | Vertical cell-aspect correction factor (overrides orientation preset). |
+| `--gamma` | `float` | `None` | Gamma exponent (overrides visual preset value). |
+| `--saturation` | `float` | `None` | Color saturation multiplier (overrides visual preset value). |
+| `--min-boost` | `float` | `None` | Minimum color boost applied to non-neutral pixels (`max_c > 0.05`; overrides preset). |
+| `--no-sharpen` | `flag` | `False` | Disables the `unsharp` filter in `ffmpeg`. |
+| `--clean-ramp` | `flag` | `False` | Forces the compact 10-character ramp (` .:-=+*#%@`). Mutually exclusive with `--detailed-ramp`. |
+| `--detailed-ramp` | `flag` | `False` | Forces the 70-character detailed ramp. Mutually exclusive with `--clean-ramp`. |
 
 ## Usage Examples
 
-### Vertical Clips (9:16)
-
-Vertical clips are typically limited by terminal row count. Keep `--cols` moderate (around `75–95`), lower `--aspect` slightly (`~0.43`) to avoid vertical stretching, and zoom out the terminal (`Ctrl` + `-`) if more vertical lines are needed:
+### Vertical Clip with `anime` Preset & Trimming
 
 ```bash
 python build.py vertical_clip.mp4 -o ../AVG_Player/vertical_clip.ascii \
-  --cols 85 \
-  --fps 18 \
-  --aspect 0.43 \
-  --gamma 0.88 \
-  --saturation 1.30 \
-  --min-boost 0.18
+  --orientation portrait \
+  --preset anime \
+  -ss 00:00:12 \
+  -t 6 \
+  --fps 18
 ```
 
-### Horizontal Clips (16:9)
-
-Widescreen clips take advantage of horizontal terminal width, allowing higher `--cols` for finer scene detail:
+### Horizontal Clip with `movie` Preset & Custom Width
 
 ```bash
-python build.py horizontal_clip.mp4 -o ../AVG_Player/horizontal_clip.ascii \
-  --cols 150 \
-  --fps 18 \
-  --aspect 0.46 \
-  --gamma 0.92 \
-  --saturation 1.25 \
-  --min-boost 0.15
+python build.py horizontal_clip.mkv -o ../AVG_Player/horizontal_clip.ascii \
+  --orientation landscape \
+  --preset movie \
+  --cols 160 \
+  -ss 42.5 \
+  -t 8
 ```
 
-### High-Brightness / Vibrant Anime Scenes
-
-For bright, high-chroma scenes where dense characters or high saturation cause visual clutter or harsh contrast, pair `--clean-ramp` with restrained `--saturation` and `--min-boost`:
+### Clean High-Contrast Preset with Detailed Ramp Override
 
 ```bash
 python build.py vibrant_scene.mp4 -o ../AVG_Player/vibrant_scene.ascii \
-  --cols 110 \
-  --fps 15 \
-  --aspect 0.46 \
-  --gamma 0.88 \
-  --saturation 1.10 \
-  --min-boost 0.05 \
-  --clean-ramp
+  --preset clean \
+  --detailed-ramp \
+  --fps 15
 ```
 
 ## Troubleshooting
 
-- **`ModuleNotFoundError` (`numpy` or `PIL`):** Verify that `.venv` is activated (`source .venv/bin/activate`) and that dependencies are installed inside that virtual environment.
+* **`ModuleNotFoundError` (`numpy` or module imports):** Verify that `.venv` is activated (`source .venv/bin/activate`), `numpy` is installed in that environment, and you run `python build.py` from the `AVG_Builder` directory.
 
-- **`no decoder found for: hevc` / exit code `234`:** Install a full `ffmpeg` build with HEVC/H.265 support (such as via RPM Fusion on Fedora) or transcode the source video to a supported codec first.
+* **Required tools not found in PATH (`ffmpeg` / `ffprobe`):** Install both `ffmpeg` and `ffprobe` and ensure they are accessible in your system `PATH`.
 
-- **Cluttered or noisy character textures on bright art:** Enable `--clean-ramp`, lower `--cols` slightly so each character has breathing room, and reduce `--saturation` and `--min-boost`.
+* **`no decoder found for: hevc` / non-zero `ffmpeg` exit code:** Install a full `ffmpeg` build with HEVC/H.265 support (such as via RPM Fusion on Fedora) or transcode the source video to a supported codec first.
 
-- **Crushed shadows or blown-out highlights:** Lower `--gamma` (e.g., `0.78–0.85`) to open dark scenes, or raise `--gamma` (e.g., `1.00–1.10`) to keep bright areas from clipping.
+* **No frames extracted when using `--start`:** Verify that `--start` does not exceed the total duration of the input clip.
+
+* **Clip height overflows or looks too narrow in terminal:** Switch `--orientation` to `portrait` or `landscape` explicitly, or fine-tune `--cols` and `--aspect`.
