@@ -16,20 +16,43 @@ build/
 
 ## Environment & Python Setup
 
-- **Python Version:** Use Python `3.10+` (`python --version` or `python3 --version`).
-- **Create & Activate Virtual Environment (`.venv`):**
+- **Python Version:** Requires Python `3.10+`; the development environment currently uses Python `3.15.2` (`python --version`, `python3 --version`, or `py --version` on Windows).
+- **Create a Virtual Environment (`.venv`):**
 
-  ```bash
+  Linux / macOS:
+  ```sh
   python3 -m venv .venv
+  ```
+
+  Windows (PowerShell or Command Prompt):
+  ```powershell
+  py -m venv .venv
+  ```
+
+- **Activate the Virtual Environment:**
+
+  Linux / macOS:
+  ```sh
   source .venv/bin/activate
   ```
 
-- **Install Dependencies:**
-  ```bash
-  pip install --upgrade pip
-  pip install numpy pillow
+  Windows (PowerShell):
+  ```powershell
+  .venv\Scripts\Activate.ps1
   ```
-- **Editor Interpreter Selection:** If your editor or linter inspects `build.py`, select `.venv/bin/python` as the active Python interpreter so type checkers and linters resolve `numpy` and `PIL` cleanly.
+
+  Windows (Command Prompt):
+  ```bat
+  .venv\Scripts\activate.bat
+  ```
+
+- **Install Python Dependencies:**
+  ```sh
+  python -m pip install --upgrade pip
+  python -m pip install -r requirements.txt
+  ```
+- **Install FFmpeg:** `build.py` uses the `ffmpeg` executable to extract video frames. Install FFmpeg with support for your source video's codecs and make sure `ffmpeg` is available on your `PATH`. See [FFmpeg Setup & Filtering](#ffmpeg-setup--filtering) for Fedora instructions.
+- **Editor Interpreter Selection:** If your editor or linter inspects `build.py`, select the Python interpreter inside `.venv` (`.venv/bin/python` on Linux/macOS or `.venv\Scripts\python.exe` on Windows) so type checkers and linters resolve `numpy` and `PIL` cleanly.
 
 ## Architecture & Asset Format
 
@@ -156,7 +179,3 @@ python build.py vibrant_scene.mp4 -o ../AVG_Player/vibrant_scene.ascii \
 - **Cluttered or noisy character textures on bright art:** Enable `--clean-ramp`, lower `--cols` slightly so each character has breathing room, and reduce `--saturation` and `--min-boost`.
 
 - **Crushed shadows or blown-out highlights:** Lower `--gamma` (e.g., `0.78–0.85`) to open dark scenes, or raise `--gamma` (e.g., `1.00–1.10`) to keep bright areas from clipping.
-
-```
-
-```
